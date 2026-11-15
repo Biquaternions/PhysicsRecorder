@@ -1,0 +1,9 @@
+{
+  "pack": {
+    "description": "physicsrecorder resources",
+    "pack_format": $
+    {
+      PACK_FORMAT
+    }
+  }
+}
