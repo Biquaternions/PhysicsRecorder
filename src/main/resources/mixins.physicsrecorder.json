@@ -1,0 +1,24 @@
+{
+  "required": true,
+  "minVersion": "0.7.11",
+  "package": "me.biquaternions.physicsrecorder.mixin",
+  "compatibilityLevel": "JAVA_8",
+  "refmap": "mixins.physicsrecorder.refmap.json",
+  "client": [
+    "MixinEntityPlayer",
+    "MixinEntityRenderer",
+    "MixinMessageDeserializer",
+    "MixinMinecraft",
+    "MixinNetworkManager",
+    "MixinPacketThreadUtil",
+    "MixinPlayerControllerMP",
+    "accessor.AccessorEntity",
+    "accessor.AccessorEntityLivingBase",
+    "accessor.AccessorEntityOtherPlayerMP",
+    "accessor.AccessorEntityPlayerSP",
+    "accessor.AccessorMinecraft"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

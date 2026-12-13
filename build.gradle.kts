@@ -1,0 +1,215 @@
+plugins {
+    idea
+    java
+    id("gg.essential.loom") version "0.10.0.5"
+    id("dev.architectury.architectury-pack200") version "0.1.3"
+    id("com.github.johnrengelman.shadow") version "7.1.2"
+}
+
+// Constants:
+
+val modId: String = providers.gradleProperty("mod_id").get()
+val modName: String = providers.gradleProperty("mod_name").get()
+val modVersion: String = providers.gradleProperty("mod_version").get()
+val modGroupId: String = providers.gradleProperty("mod_group_id").get()
+val modAuthors: String = providers.gradleProperty("mod_authors").get()
+val modDescription: String = providers.gradleProperty("mod_description").get()
+
+val minecraftVersion = "1.8.9"
+val mixinConfigName = "mixins.$modId.json"
+val mixinRefmapName = "mixins.$modId.refmap.json"
+
+group = modGroupId
+version = modVersion
+
+base {
+    archivesName.set(modId)
+}
+
+// Toolchains:
+
+java {
+    toolchain.languageVersion.set(JavaLanguageVersion.of(8))
+}
+
+// Minecraft configuration:
+
+loom {
+    launchConfigs {
+        "client" {
+            arg("--tweakClass", "org.spongepowered.asm.launch.MixinTweaker")
+            // "./gradlew runClient -PprcSelfTest" runs the self-test of the packet hooks
+            // (selftest/SelfTest) when the main menu is up.
+            if (project.hasProperty("prcSelfTest")) {
+                property("prc.selfTest", "true")
+            }
+            // "./gradlew runClient -PprcCombatTarget=<player>" arms the combat driver
+            // (selftest/CombatDriver) against that player.
+            if (project.hasProperty("prcCombatTarget")) {
+                property("prc.selfTest.combat", project.property("prcCombatTarget").toString())
+            }
+            // "./gradlew runClient -PprcLifecycleTest" arms the lifecycle script
+            // (selftest/LifecycleDriver): commands and the toggle key once a recording runs.
+            if (project.hasProperty("prcLifecycleTest")) {
+                property("prc.selfTest.lifecycle", "true")
+            }
+            // "./gradlew runClient -PprcRotateBytes=<n>" rotates the recording every n bytes
+            // (selftest/LifecycleDriver), in place of the configured size.
+            if (project.hasProperty("prcRotateBytes")) {
+                property("prc.selfTest.rotateBytes", project.property("prcRotateBytes").toString())
+            }
+            // "./gradlew runClient -PprcAutoTest=\"<run arguments>\"" arms the automated-input
+            // driver (selftest/AutoDriver): /prc auto enable, run <arguments>, disable.
+            if (project.hasProperty("prcAutoTest")) {
+                property("prc.selfTest.auto", project.property("prcAutoTest").toString())
+            }
+        }
+    }
+    runConfigs {
+        "client" {
+            runDir("run")
+        }
+        // Client-only mod.
+        remove(getByName("server"))
+    }
+    forge {
+        pack200Provider.set(dev.architectury.pack200.java.Pack200Adapter())
+        mixinConfig(mixinConfigName)
+    }
+    mixin {
+        defaultRefmapName.set(mixinRefmapName)
+    }
+}
+
+// Forge 1.8.9 finds mods in the dev environment by directory, so mcmod.info and the mixin config
+// must be in the same directory as the classes.
+sourceSets.main {
+    output.setResourcesDir(sourceSets.main.flatMap { it.java.classesDirectory })
+}
+
+// Dependencies:
+
+repositories {
+    mavenCentral()
+    maven("https://repo.spongepowered.org/maven/")
+}
+
+val shadowImpl: Configuration by configurations.creating {
+    configurations.implementation.get().extendsFrom(this)
+}
+
+dependencies {
+    minecraft("com.mojang:minecraft:$minecraftVersion")
+    mappings("de.oceanlabs.mcp:mcp_stable:22-1.8.9")
+    forge("net.minecraftforge:forge:1.8.9-11.15.1.2318-1.8.9")
+
+    // Mixin 0.7.11 is the runtime that is shaded into the jar. The 0.8.5 annotation processor
+    // generates the refmap at compile time.
+    shadowImpl("org.spongepowered:mixin:0.7.11-SNAPSHOT") {
+        isTransitive = false
+    }
+    annotationProcessor("org.spongepowered:mixin:0.8.5-SNAPSHOT")
+
+    testImplementation(platform("org.junit:junit-bom:5.14.5"))
+    testImplementation("org.junit.jupiter:junit-jupiter")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+}
+
+// Tasks:
+
+tasks.withType(JavaCompile::class).configureEach {
+    options.encoding = "UTF-8"
+}
+
+// Generates BuildInfo.java with mod_version from gradle.properties, so that the version of the
+// @Mod annotation and of mcmod.info has a single source.
+val generateBuildInfo by tasks.registering {
+    val outputDir = layout.buildDirectory.dir("generated/sources/buildInfo/java")
+    inputs.property("version", modVersion)
+    outputs.dir(outputDir)
+    doLast {
+        val file = outputDir.get().file("me/biquaternions/physicsrecorder/BuildInfo.java").asFile
+        file.parentFile.mkdirs()
+        file.writeText(
+            """
+            |package me.biquaternions.physicsrecorder;
+            |
+            |/** Generated by the build from gradle.properties. Do not edit. */
+            |public final class BuildInfo {
+            |
+            |    public static final String VERSION = "$modVersion";
+            |
+            |    private BuildInfo() {
+            |    }
+            |}
+            |""".trimMargin()
+        )
+    }
+}
+
+sourceSets.main {
+    java.srcDir(generateBuildInfo)
+}
+
+tasks.processResources {
+    val properties = mapOf(
+        "modid" to modId,
+        "name" to modName,
+        "version" to modVersion,
+        "mcversion" to minecraftVersion,
+        "description" to modDescription,
+        "authors" to modAuthors
+    )
+    inputs.properties(properties)
+
+    filesMatching("mcmod.info") {
+        expand(properties)
+    }
+}
+
+tasks.test {
+    useJUnitPlatform()
+    // Minecraft's logger writes logs/ into the working directory: keep that out of the project root.
+    val testRunDir = layout.buildDirectory.dir("test-run")
+    workingDir(testRunDir)
+    doFirst { testRunDir.get().asFile.mkdirs() }
+    systemProperty("prc.projectDir", projectDir.absolutePath)
+    systemProperty("prc.updateGolden", System.getProperty("prc.updateGolden") ?: "false")
+}
+
+// Minecraft 1.8.9 only starts on Java 8. Without this, runClient uses the JVM that runs Gradle.
+tasks.withType(JavaExec::class).configureEach {
+    javaLauncher.set(javaToolchains.launcherFor(java.toolchain))
+}
+
+tasks.withType(org.gradle.jvm.tasks.Jar::class).configureEach {
+    manifest.attributes.run {
+        this["FMLCorePluginContainsFMLMod"] = "true"
+        this["ForceLoadAsMod"] = "true"
+        this["TweakClass"] = "org.spongepowered.asm.launch.MixinTweaker"
+        this["MixinConfigs"] = mixinConfigName
+    }
+}
+
+// The mod jar is built in three steps: jar (mod classes) -> shadowJar (adds Mixin) -> remapJar
+// (remaps MCP names to SRG names). Only the result of remapJar goes to build/libs.
+tasks.jar {
+    archiveClassifier.set("without-deps")
+    destinationDirectory.set(layout.buildDirectory.dir("intermediates"))
+}
+
+tasks.shadowJar {
+    archiveClassifier.set("non-obfuscated-with-deps")
+    destinationDirectory.set(layout.buildDirectory.dir("intermediates"))
+    configurations = listOf(shadowImpl)
+}
+
+tasks.named<net.fabricmc.loom.task.RemapJarTask>("remapJar") {
+    archiveClassifier.set("")
+    from(tasks.shadowJar)
+    input.set(tasks.shadowJar.get().archiveFile)
+}
+
+tasks.assemble {
+    dependsOn(tasks.remapJar)
+}
