@@ -37,3 +37,6 @@ field/
 
 # Minecraft EULA acceptance: each person running the test server agrees themselves
 dev/livetest/server-template/eula.txt
+
+# Internal development notes (handoff, plan, validation, fit results, blind answer key)
+dev-docs/
